@@ -1,0 +1,17 @@
+# DeepNet engine
+
+Run `powershell -ExecutionPolicy Bypass -File scripts/prepare-engine.ps1` from the repository root. The script downloads the pinned signed Wireshark 4.6.10 MSI, verifies its SHA256 and Authenticode signature, and extracts it locally. It does not install Wireshark or Npcap. The corresponding Wireshark source archive and COPYING.txt accompany the engine. A distributor must retain the bundled third-party license notices and comply with the licenses of each redistributed dependency.
+
+Discovery checks `DEEPNET_ENGINE_DIR`, the executable's `engine` folder, the workspace `engine` folder, installed Wireshark, then PATH. A different engine version is visible in `Engine.version`. Protocol and filter behavior follows that engine.
+
+Capture uses dumpcap/Npcap only. No WinDivert handles, network filtering, or packet reinjection are used. Windows ETW Kernel-Network events and temporal IP Helper snapshots associate local sockets with processes. ETW may require elevated rights; capture remains usable with the socket-table fallback. `CaptureHandle.attribution_status()` reports the actual mode. Sockets absent between table polls can be missed when ETW is unavailable. Shared UDP owners are left unknown.
+
+Capture and dissection are separate processes. On Windows, Stop uses dumpcap's native parent signal-pipe protocol to flush buffered packets, write interface statistics and exit normally. The pipe has a cryptographically random name, rejects remote clients, and has a protected ACL for the object owner and LocalSystem. If dumpcap fails to exit within five seconds, it is terminated and Stop returns an explicit error about missing buffered packets/statistics. Binary capture sync messages are decoded into readable errors and `CaptureStats` (packet count, per-interface drop count and current ring file). Ring capture returns retained files oldest first, and packet numbers remain local to each file. A growing capture must be copied at complete block boundaries before strict offline dissection.
+
+Explicit DNS/TCP/TLS/HTTP/QUIC probes are bounded and cancelable between blocking socket operations. They use the normal Windows network stack and do not bypass local tools. HTTP reads at most 128 KiB from `/`. A single successful or failed probe describes that observation, not proof of censorship. No captured secrets or payloads are sent as probes.
+
+## Validation
+
+Tested with the locally extracted Wireshark 4.6.10 and existing Npcap on Windows 11 Pro 10.0.26200. `cargo test -p deepnet-engine --test live_engine loopback_capture -- --ignored --nocapture` captures only two selected ephemeral loopback ports carrying generated test traffic. It verifies TCP/UDP child process ownership through ETW/IP Helper, BPF capture, display filtering, invalid filter rejection, protocol tree, stream follow, filtered export, and sharkd stdio requests. A final datagram sent just before Stop is present after graceful exit with code 0; reported packet count matches the saved capture and final interface drop count is zero. Unit tests cover parser errors, escaping, bounded sync-message parsing and cancel-before-send behavior. `cargo clippy -p deepnet-engine --all-targets -- -D warnings` passes.
+
+No active WinDivert driver or application was found in the validation environment. Concurrent operation with WinDivert and Windows 10 remain unverified. The implementation uses independent Npcap capture and ETW observation and never changes other packet filters or drivers.

@@ -1,0 +1,23 @@
+[package]
+name = "deepnet-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "deepnet"
+path = "src/main.rs"
+
+[dependencies]
+deepnet-core = { path = "../deepnet-core" }
+deepnet-engine = { path = "../deepnet-engine" }
+deepnet-packets = { path = "../deepnet-packets" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hex.workspace = true
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "persistence", "accesskit"] }
+egui_extras = "0.33"
+rfd = "0.15"
+tempfile = "3"
+image = { version = "0.25", default-features = false, features = ["png"] }
