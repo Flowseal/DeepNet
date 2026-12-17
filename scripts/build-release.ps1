@@ -2,7 +2,8 @@ param(
     [string]$Destination = (Join-Path $PSScriptRoot '..\dist\DeepNet'),
     [switch]$SkipBuild,
     [switch]$SkipChecks,
-    [switch]$RefreshEngine
+    [switch]$RefreshEngine,
+    [switch]$Archive
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -14,12 +15,24 @@ $sourceHash = '268F41BDF8ACEE561B670217CF6EA74CF9E779477543E59F92F1CD00294A03DD'
 $sourceName = 'wireshark-' + $version + '.tar.xz'
 $sourcePath = Join-Path $enginePath $sourceName
 if (Test-Path -LiteralPath $destinationPath) { throw 'Destination already exists. Choose a new -Destination directory to prevent mixing releases.' }
+$zipPath = $destinationPath.TrimEnd('\','/') + '-windows-x64.zip'
+if ($Archive -and (Test-Path -LiteralPath $zipPath)) { throw "Archive already exists: $zipPath" }
 function Invoke-Cargo([string[]]$CargoArguments) {
     & cargo @CargoArguments
     if ($LASTEXITCODE -ne 0) { throw ('cargo failed: ' + ($CargoArguments -join ' ')) }
 }
 Push-Location $projectPath
 try {
+    if ($RefreshEngine -or !(Test-Path -LiteralPath $sourcePath) -or
+        !(Test-Path -LiteralPath (Join-Path $enginePath 'tshark.exe')) -or
+        !(Test-Path -LiteralPath (Join-Path $enginePath 'sharkd.exe')) -or
+        !(Test-Path -LiteralPath (Join-Path $enginePath 'dumpcap.exe'))) {
+        & (Join-Path $PSScriptRoot 'prepare-engine.ps1') -Destination $enginePath
+    }
+    # Published SHA256 from https://www.wireshark.org/download/SIGNATURES-4.6.10.txt.
+    if ((Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash -ne $sourceHash) { throw 'Wireshark corresponding source SHA256 mismatch' }
+    $engineVersion = & (Join-Path $enginePath 'tshark.exe') --version
+    if ($LASTEXITCODE -ne 0 -or $engineVersion[0] -notmatch [regex]::Escape($version)) { throw 'TShark version does not match pinned engine' }
     if (!$SkipChecks) {
         Invoke-Cargo -CargoArguments @('fmt','--all','--','--check')
         Invoke-Cargo -CargoArguments @('clippy','--workspace','--all-targets','--locked','--','-D','warnings')
@@ -28,16 +41,6 @@ try {
     if (!$SkipBuild) { Invoke-Cargo -CargoArguments @('build','--release','--locked','-p','deepnet-app') }
     $applicationPath = Join-Path $projectPath 'target\release\deepnet.exe'
     if (!(Test-Path -LiteralPath $applicationPath)) { throw 'Release executable not found. Build without -SkipBuild first.' }
-    if ($RefreshEngine -or !(Test-Path -LiteralPath (Join-Path $enginePath 'tshark.exe'))) {
-        & (Join-Path $PSScriptRoot 'prepare-engine.ps1') -Destination $enginePath
-    }
-    if (!(Test-Path -LiteralPath $sourcePath)) {
-        Invoke-WebRequest -Uri ('https://www.wireshark.org/download/src/all-versions/' + $sourceName) -OutFile $sourcePath
-    }
-    # Published SHA256 from https://www.wireshark.org/download/SIGNATURES-4.6.10.txt.
-    if ((Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash -ne $sourceHash) { throw 'Wireshark corresponding source SHA256 mismatch' }
-    $engineVersion = & (Join-Path $enginePath 'tshark.exe') --version
-    if ($LASTEXITCODE -ne 0 -or $engineVersion[0] -notmatch [regex]::Escape($version)) { throw 'TShark version does not match pinned engine' }
     New-Item -ItemType Directory -Path $destinationPath | Out-Null
     $releaseEngine = Join-Path $destinationPath 'engine'
     $licenses = Join-Path $destinationPath 'licenses'
@@ -73,8 +76,7 @@ try {
         }
     }
     $sourceArchive = Join-Path $sources 'DeepNet-source.tar.gz'
-    $sourceItems = @('Cargo.toml','Cargo.lock','crates','scripts','docs','README.md','PRODUCT.md','LICENSE','NOTICE.md','.github','.gitignore')
-    if (Test-Path -LiteralPath (Join-Path $projectPath 'DESIGN.md')) { $sourceItems += 'DESIGN.md' }
+    $sourceItems = @('Cargo.toml','Cargo.lock','crates','scripts','README.md','LICENSE','NOTICE.md','.github','.gitignore')
     & tar.exe -czf $sourceArchive -C $projectPath @sourceItems
     if ($LASTEXITCODE -ne 0) { throw 'Cannot create DeepNet source archive' }
     $files = Get-ChildItem -LiteralPath $destinationPath -Recurse -File
@@ -85,5 +87,10 @@ try {
     }
     $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $destinationPath 'manifest.json') -Encoding utf8
     Write-Output ('Portable release: ' + (Join-Path $destinationPath 'DeepNet.exe'))
+    if ($Archive) {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::CreateFromDirectory($destinationPath, $zipPath, [IO.Compression.CompressionLevel]::Optimal, $true)
+        Write-Output ('Archive: ' + $zipPath)
+    }
     Write-Output 'Npcap is not included. Install it separately from https://npcap.com/#download'
 } finally { Pop-Location }

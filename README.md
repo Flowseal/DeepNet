@@ -4,12 +4,15 @@ User-friendly анализатор трафика для Windows 10/11 x64 на 
 
 ## Запуск
 
-Для захвата требуется отдельно установленный [Npcap](https://npcap.com/#download). DeepNet не устанавливает его автоматически. 
+1. Откройте страницу **Releases**. Скачайте `DeepNet-windows-x64.zip` и разархивируйте.
+2. Для захвата трафика нужен **Npcap**. Скачайте **Npcap installer** с [официального сайта](https://npcap.com/#download). Запустите установщик и оставьте параметры по умолчанию.
+3. Запустите `DeepNet.exe`, выберите активный сетевой адаптер и нажмите **Начать захват**.
 
-Файл pcap, pcapng или `.deepnet` можно открыть из GUI или передать первым аргументом:
+
+**Для просмотра сохранённых пакетов Npcap не нужен.** Нажмите **Открыть файл** и выберите файл `.pcap`, `.pcapng` или `.deepnet`. Файл можно также открыть из PowerShell в папке с `DeepNet.exe`.
 
 ```powershell
-.\dist\DeepNet\DeepNet.exe .\capture.pcapng
+.\DeepNet.exe .\capture.pcapng
 ```
 
 ## Сборка
@@ -22,16 +25,10 @@ rustup component add rustfmt clippy
 cargo run --locked -p deepnet-app
 ```
 
-`prepare-engine.ps1` загружает закрепленный официальный MSI, проверяет SHA256 и Authenticode, затем распаковывает его без установки Wireshark или Npcap. Переносимый пакет создается так:
+`prepare-engine.ps1` загружает официальный MSI закреплённой версии, проверяет SHA256 и Authenticode, затем распаковывает его без установки Wireshark или Npcap. Для сборки переносимого пакета выполните команду
 
 ```powershell
-.\scripts\build-release.ps1
+.\scripts\build-release.ps1 -Archive
 ```
 
-Скрипт выполняет форматирование в режиме проверки, Clippy, тесты, release-сборку, добавляет движок, лицензии, исходники приложения и проверенный архив исходников Wireshark. Повторный запуск требует нового `-Destination`, чтобы не смешать файлы двух релизов. Для упаковки уже собранного exe доступны `-SkipBuild` и `-SkipChecks`.
-
-```powershell
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-```
+Скрипт подготовит движок, проверит форматирование, запустит Clippy и тесты, затем соберёт приложение в `dist\DeepNet`. В пакет входят движок, лицензии и исходники DeepNet и Wireshark. Параметр `-Archive` дополнительно создаёт `dist\DeepNet-windows-x64.zip`. Для повторной сборки укажите новую папку через `-Destination`. Для упаковки уже собранного exe доступны `-SkipBuild` и `-SkipChecks`.
