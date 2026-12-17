@@ -2,6 +2,8 @@
 
 User-friendly анализатор трафика для Windows 10/11 x64 на Rust с нативным GUI и движком Wireshark 4.6.10. Основной сценарий: выбрать процесс, адрес назначения, отдельное соединение и его пакеты.
 
+<img width="1475" height="912" alt="image" src="https://github.com/user-attachments/assets/da92f93f-16f1-4acf-8d68-608a33a971f7" />
+
 ## Запуск
 
 1. Откройте страницу **Releases**. Скачайте `DeepNet-windows-x64.zip` и разархивируйте.
