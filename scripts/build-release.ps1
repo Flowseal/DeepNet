@@ -17,9 +17,7 @@ $sourcePath = Join-Path $enginePath $sourceName
 if (Test-Path -LiteralPath $destinationPath) { throw 'Destination already exists. Choose a new -Destination directory to prevent mixing releases.' }
 $basePath = $destinationPath.TrimEnd('\','/')
 $zipPath = $basePath + '-windows-x64.zip'
-$sourceArchive = $basePath + '-sources.tar.gz'
 $engineArchive = Join-Path (Split-Path $basePath -Parent) $sourceName
-if (Test-Path -LiteralPath $sourceArchive) { throw "Archive already exists: $sourceArchive" }
 if ($Archive -and (Test-Path -LiteralPath $zipPath)) { throw "Archive already exists: $zipPath" }
 function Invoke-Cargo([string[]]$CargoArguments) {
     & cargo @CargoArguments
@@ -71,20 +69,16 @@ try {
     if ((Get-FileHash -LiteralPath $engineArchive -Algorithm SHA256).Hash -ne $sourceHash) {
         throw "Unexpected Wireshark archive at $engineArchive"
     }
-    $sourceItems = @('Cargo.toml','Cargo.lock','crates','scripts','README.md','LICENSE','NOTICE.md','.github','.gitignore')
-    & tar.exe -czf $sourceArchive -C $projectPath @sourceItems
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot create DeepNet source archive' }
     $files = Get-ChildItem -LiteralPath $destinationPath -Recurse -File
     $manifest = @{
         application = 'DeepNet'; version = ($packages | Where-Object name -eq 'deepnet-app').version; engine = $version
         sources = @(
-            @{ name = (Split-Path $sourceArchive -Leaf); sha256 = (Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash }
             @{ name = $sourceName; sha256 = $sourceHash }
         )
         files = @($files | ForEach-Object { @{ path = $_.FullName.Substring($destinationPath.TrimEnd('\').Length+1); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash } })
     }
     $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $destinationPath 'manifest.json') -Encoding utf8
-    Write-Output "Source archives: $sourceArchive, $engineArchive"
+    Write-Output "Wireshark source archive: $engineArchive"
     Write-Output ('Portable release: ' + (Join-Path $destinationPath 'DeepNet.exe'))
     if ($Archive) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem

@@ -53,7 +53,7 @@ jobs:
 
       - name: Build portable release
         run: ./scripts/build-release.ps1 -SkipChecks -Archive
-      - name: Verify portable ZIP and source archives
+      - name: Verify portable ZIP and Wireshark sources
         run: |
           $dest = Join-Path $env:RUNNER_TEMP 'portable'
           $zip = (Resolve-Path 'dist/DeepNet-windows-x64.zip').Path
@@ -77,16 +77,10 @@ jobs:
           if (!$notices.Contains('Wireshark (COPYING.txt)') -or !$notices.Contains('Rust license and notice texts')) {
             throw 'Missing third-party notices'
           }
-          foreach ($name in @('DeepNet-sources.tar.gz', "wireshark-$($manifest.engine).tar.xz")) {
-            $entry = @($manifest.sources | Where-Object name -eq $name)
-            if ($entry.Count -ne 1 -or (Get-FileHash (Join-Path $dist $name)).Hash -ne $entry[0].sha256) {
-              throw "Invalid source archive: $name"
-            }
-          }
-          $sources = tar.exe -tzf (Join-Path $dist 'DeepNet-sources.tar.gz')
-          if ($LASTEXITCODE -ne 0 -or $sources -notcontains 'Cargo.lock' -or
-              $sources -notcontains 'scripts/write-notices.ps1' -or $sources -match '^int_docs/') {
-            throw 'Invalid DeepNet source archive'
+          $name = "wireshark-$($manifest.engine).tar.xz"
+          if ($manifest.sources.Count -ne 1 -or $manifest.sources[0].name -ne $name -or
+              (Get-FileHash -LiteralPath (Join-Path $dist $name)).Hash -ne $manifest.sources[0].sha256) {
+            throw "Invalid Wireshark source archive: $name"
           }
           ./engine/tshark.exe --version
 
@@ -94,14 +88,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: dist/DeepNet-windows-x64.zip
-          archive: false
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload DeepNet sources
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: dist/DeepNet-sources.tar.gz
           archive: false
           if-no-files-found: error
           retention-days: 7

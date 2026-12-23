@@ -57,7 +57,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.build.outputs.run_id }}
-          pattern: '{DeepNet-windows-x64.zip,DeepNet-sources.tar.gz,wireshark-*.tar.xz}'
+          pattern: '{DeepNet-windows-x64.zip,wireshark-*.tar.xz}'
           merge-multiple: true
           skip-decompress: true
           digest-mismatch: error
@@ -71,15 +71,14 @@ jobs:
 
           with zipfile.ZipFile(sys.argv[1]) as archive:
               manifest = json.loads(archive.read("DeepNet/manifest.json").decode("utf-8-sig"))
-          expected = {item["name"]: item["sha256"] for item in manifest.get("sources", [])}
-          files = [pathlib.Path("DeepNet-sources.tar.gz"), *pathlib.Path(".").glob("wireshark-*.tar.xz")]
-          if len(files) != 2 or set(expected) != {p.name for p in files}:
-              sys.exit("Missing or unexpected source assets. Run Build again before Release.")
-          for path in files:
-              with path.open("rb") as stream:
-                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
-              if digest != expected[path.name].lower():
-                  sys.exit(f"Source checksum mismatch: {path}")
+          sources = manifest.get("sources", [])
+          files = list(pathlib.Path(".").glob("wireshark-*.tar.xz"))
+          if len(files) != 1 or len(sources) != 1 or sources[0]["name"] != files[0].name:
+              sys.exit("Unexpected source assets. Run Build again before Release.")
+          with files[0].open("rb") as stream:
+              digest = hashlib.file_digest(stream, "sha256").hexdigest()
+          if digest != sources[0]["sha256"].lower():
+              sys.exit(f"Source checksum mismatch: {files[0]}")
           PY
 
       - name: Publish GitHub release
@@ -99,5 +98,5 @@ jobs:
             exit 1
           fi
 
-          gh release create "$TAG" "$ASSET" DeepNet-sources.tar.gz wireshark-*.tar.xz --target "$BUILD_SHA" \
+          gh release create "$TAG" "$ASSET" wireshark-*.tar.xz --target "$BUILD_SHA" \
             --title "DeepNet $TAG" --generate-notes --prerelease="$PRERELEASE"
