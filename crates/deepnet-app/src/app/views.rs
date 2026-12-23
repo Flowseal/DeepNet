@@ -250,6 +250,7 @@ impl DeepNet {
         let row_layer = ui.layer_id();
         ui.scope(|ui| {
             ui.spacing_mut().interact_size.y = 24.;
+            ui.spacing_mut().button_padding = egui::vec2(8., 2.);
             ui.spacing_mut().item_spacing.y = 4.;
             ui.style_mut().interaction.selectable_labels = false;
             let reset = theme::width_changed(ui, "connection_columns_v5");

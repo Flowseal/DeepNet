@@ -573,6 +573,9 @@ fn render_review() {
             .unwrap();
         app.inspector_open = true;
         app.tab = Tab::Packet;
+        if dark {
+            ui.save(&mut app, &root.join("inspector-collapsed-dark.png"));
+        }
         fn sni_offset(nodes: &[ProtocolNode]) -> Option<usize> {
             nodes.iter().find_map(|node| {
                 if node.name.eq("tls.handshake.extensions_server_name") {
@@ -666,6 +669,57 @@ fn sni_is_available_for_tls_quic_dtls_and_survives_live_updates_and_save() {
         SessionStore::load(path).unwrap().connections[0].server_names,
         ["example.com"]
     );
+}
+
+#[test]
+fn inspector_remembers_nested_protocol_fields_when_packet_layout_changes() {
+    let mut app = fixture();
+    app.view = View::Packets;
+    app.select_packet(1);
+    let mut ui = UiTest::new();
+    let protocol = ProtocolNode {
+        name: "tcp".into(),
+        value: "TCP, Src Port: 443".into(),
+        children: vec![ProtocolNode {
+            name: "tcp.flags".into(),
+            children: vec![ProtocolNode {
+                name: "tcp.flags.syn".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    app.detail = vec![protocol.clone()];
+    let row = |ui: &UiTest, id: u64, path: Vec<usize>| -> Option<Rect> {
+        ui.ctx
+            .data(|d| d.get_temp(egui::Id::new(("packet_field", id, path))))
+    };
+    ui.settle(&mut app);
+    assert!(row(&ui, 1, vec![0, 0]).is_none());
+    for (depth, path) in [vec![0], vec![0, 0]].into_iter().enumerate() {
+        let rect = row(&ui, 1, path).unwrap();
+        assert!(rect.height() <= 20.);
+        ui.click(
+            &mut app,
+            rect.left_center() + egui::vec2(8. + depth as f32 * 15., 0.),
+        );
+        ui.settle(&mut app);
+    }
+    assert!(row(&ui, 1, vec![0, 0, 0]).is_some());
+    app.select_packet(2);
+    app.detail = vec![
+        ProtocolNode {
+            name: "ip".into(),
+            children: vec![ProtocolNode::default()],
+            ..Default::default()
+        },
+        protocol,
+    ];
+    app.detail[1].value = "TCP, Src Port: 50000".into();
+    ui.settle(&mut app);
+    assert!(row(&ui, 2, vec![0, 0]).is_none());
+    assert!(row(&ui, 2, vec![1, 0, 0]).is_some());
 }
 
 #[test]

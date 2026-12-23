@@ -5,6 +5,7 @@ pub(super) struct InspectorState {
     pub maximized: bool,
     pub loading: bool,
     pub error: String,
+    open_fields: std::collections::HashSet<egui::Id>,
     selected_field: Option<Vec<usize>>,
     reveal_field: bool,
     reveal_bytes: bool,
@@ -101,7 +102,7 @@ impl DeepNet {
                     .max_rect(bounds)
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
-            content.set_clip_rect(content.clip_rect().intersect(bounds));
+            content.set_clip_rect(content.clip_rect().intersect(bounds.expand(1.)));
             match self.tab {
                 Tab::Packet => self.packet_detail(&mut content),
                 Tab::Dpi => self.dpi_view(&mut content),
@@ -205,11 +206,19 @@ impl DeepNet {
         egui::SidePanel::left("protocol_tree_bottom_v3")
             .resizable(true)
             .default_width((available * 0.47).max(180.))
-            .width_range(170.0..=(available - 300.).max(170.))
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 0)))
+            .width_range(252.0..=(available - 330.).max(252.))
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                right: 12,
+                top: 2,
+                ..Default::default()
+            }))
             .show_inside(ui, |ui| self.structure(ui, &packet));
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)))
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                left: 12,
+                top: 2,
+                ..Default::default()
+            }))
             .show_inside(ui, |ui| self.packet_bytes(ui, &packet));
     }
 
@@ -246,8 +255,7 @@ impl DeepNet {
         }
         self.inspector.field_rect = None;
         let output = scroll.show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.;
-            ui.style_mut().animation_time = 0.;
+            ui.spacing_mut().item_spacing.y = 0.;
             if self.inspector.loading {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -270,16 +278,15 @@ impl DeepNet {
                     address(packet.dst, packet.dst_port)
                 ));
             } else {
-                for (index, node) in self.detail.iter().enumerate() {
-                    tree_node(
-                        ui,
-                        node,
-                        vec![index],
-                        (packet, self.prefs.language),
-                        &mut self.inspector,
-                        &mut self.byte_selection,
-                    );
-                }
+                tree_rows(
+                    ui,
+                    &self.detail,
+                    &mut Vec::new(),
+                    egui::Id::new("protocols"),
+                    (packet, self.prefs.language),
+                    &mut self.inspector,
+                    &mut self.byte_selection,
+                );
             }
         });
         if self.inspector.reveal_field
@@ -500,68 +507,130 @@ fn deepest_field(tree: &[ProtocolNode], offset: usize) -> Option<Vec<usize>> {
     visit(tree, offset, &mut Vec::new(), &mut best);
     best.map(|(path, _)| path)
 }
-fn tree_node(
+fn tree_rows(
     ui: &mut egui::Ui,
-    node: &ProtocolNode,
-    path: Vec<usize>,
+    nodes: &[ProtocolNode],
+    path: &mut Vec<usize>,
+    parent: egui::Id,
     (packet, language): (&Packet, Language),
     state: &mut InspectorState,
     selection: &mut Option<(usize, usize)>,
 ) {
-    let selected = state.selected_field.as_ref() == Some(&path);
-    let label = node_label(node);
-    let mut text = RichText::new(&label);
-    if selected {
-        text = text
-            .color(ui.visuals().selection.stroke.color)
-            .background_color(ui.visuals().selection.bg_fill);
-    }
-    let response = if node.children.is_empty() {
-        ui.selectable_label(selected, text)
-    } else {
-        let force = state.reveal_field
-            && state
-                .selected_field
-                .as_ref()
-                .is_some_and(|p| p.starts_with(&path));
-        egui::CollapsingHeader::new(text)
-            .id_salt(("packet_field", packet.id, &path))
-            .default_open(path.len() == 1)
-            .open(force.then_some(true))
-            .show(ui, |ui| {
-                for (index, child) in node.children.iter().enumerate() {
-                    let mut child_path = path.clone();
-                    child_path.push(index);
-                    tree_node(ui, child, child_path, (packet, language), state, selection);
-                }
-            })
-            .header_response
-    };
-    #[cfg(test)]
-    ui.ctx().data_mut(|d| {
-        d.insert_temp(
-            egui::Id::new(("packet_field", packet.id, &path)),
-            response.rect,
-        )
-    });
-    if selected {
-        state.field_rect = Some(response.rect);
-    }
-    let response = response.on_hover_text(format!("{}\n{}", node.name, label));
-    if response.clicked() {
-        state.selected_field = Some(path);
-        *selection = node_range(node, packet.data.len());
-        state.reveal_bytes = true;
-    }
-    response.context_menu(|ui| {
-        if ui
-            .button(language.text("Копировать поле", "Copy field"))
-            .clicked()
-        {
-            ui.ctx().copy_text(label);
-            ui.close();
+    // Match repeated fields by occurrence within the same protocol, independent of packet values.
+    let mut occurrences = std::collections::HashMap::new();
+    let font = egui::FontId::monospace(13.);
+    let height = ui
+        .text_style_height(&egui::TextStyle::Monospace)
+        .ceil()
+        .max(18.);
+    let indent = path.len() as f32 * 15.;
+    for (index, node) in nodes.iter().enumerate() {
+        path.push(index);
+        let selected = state.selected_field.as_ref() == Some(path);
+        let branch = !node.children.is_empty();
+        let key = if branch {
+            let name = if node.name.is_empty() {
+                node.value.split([':', ',']).next().unwrap_or_default()
+            } else {
+                &node.name
+            };
+            let count = occurrences.entry(name).or_insert(0usize);
+            let id = parent.with((name, *count));
+            *count += 1;
+            if state.reveal_field
+                && state
+                    .selected_field
+                    .as_ref()
+                    .is_some_and(|p| p.len() > path.len() && p.starts_with(path))
+            {
+                state.open_fields.insert(id);
+            }
+            id
+        } else {
+            egui::Id::NULL
+        };
+        let open = branch && state.open_fields.contains(&key);
+        let label = node_label(node);
+        let color = if selected {
+            ui.visuals().selection.stroke.color
+        } else {
+            ui.visuals().text_color()
+        };
+        let galley = ui
+            .painter()
+            .layout_no_wrap(label.clone(), font.clone(), color);
+        let width = ui.available_width().max(indent + 22. + galley.size().x);
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+        let icon = rect.left_center() + egui::vec2(indent + 8., 0.);
+        if ui.is_rect_visible(rect) {
+            if selected || response.hovered() {
+                let fill = if selected {
+                    ui.visuals().selection.bg_fill
+                } else {
+                    ui.visuals().widgets.hovered.bg_fill
+                };
+                ui.painter().rect_filled(rect, 0., fill);
+            }
+            if branch {
+                let points = if open {
+                    [(-4., -2.), (4., -2.), (0., 3.)]
+                } else {
+                    [(-2., -4.), (3., 0.), (-2., 4.)]
+                };
+                ui.painter().add(egui::Shape::convex_polygon(
+                    points.map(|(x, y)| icon + egui::vec2(x, y)).to_vec(),
+                    color,
+                    egui::Stroke::NONE,
+                ));
+            }
+            ui.painter()
+                .galley(icon + egui::vec2(10., -galley.size().y / 2.), galley, color);
         }
-    });
+        #[cfg(test)]
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new(("packet_field", packet.id, &path)), rect));
+        if selected {
+            state.field_rect = Some(rect);
+        }
+        if response.clicked() {
+            let arrow = response
+                .interact_pointer_pos()
+                .is_some_and(|pos| pos.x <= icon.x + 9.);
+            if branch && (arrow || response.double_clicked()) {
+                if open {
+                    state.open_fields.remove(&key);
+                } else {
+                    state.open_fields.insert(key);
+                }
+            }
+            state.selected_field = Some(path.clone());
+            *selection = node_range(node, packet.data.len());
+            state.reveal_bytes = true;
+            state.reveal_field = false;
+        }
+        response.on_hover_text(&node.name).context_menu(|ui| {
+            if ui
+                .button(language.text("Копировать поле", "Copy field"))
+                .clicked()
+            {
+                ui.ctx().copy_text(label);
+                ui.close();
+            }
+        });
+        if open {
+            tree_rows(
+                ui,
+                &node.children,
+                path,
+                key,
+                (packet, language),
+                state,
+                selection,
+            );
+        }
+        path.pop();
+    }
 }
 fn maximize_button(ui: &mut egui::Ui, restore: bool, language: Language) -> egui::Response {
     let label = if restore {

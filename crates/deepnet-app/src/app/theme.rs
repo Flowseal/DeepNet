@@ -188,6 +188,7 @@ pub(super) fn apply(ctx: &egui::Context, dark: Option<bool>) {
         &mut v.widgets.active,
         &mut v.widgets.open,
     ] {
+        w.expansion = 0.;
         w.corner_radius = egui::CornerRadius::same(4);
     }
     ctx.set_visuals(v);
@@ -203,7 +204,7 @@ pub(super) fn apply(ctx: &egui::Context, dark: Option<bool>) {
         s.text_styles
             .insert(egui::TextStyle::Monospace, egui::FontId::monospace(13.));
         s.spacing.item_spacing = egui::vec2(GAP, GAP);
-        s.spacing.button_padding = egui::vec2(12., 7.);
+        s.spacing.button_padding = egui::vec2(12., 4.);
         s.spacing.interact_size.y = CONTROL;
         s.spacing.text_edit_width = 360.;
         s.spacing.combo_width = 220.;
