@@ -64,6 +64,26 @@ impl DeepNet {
                     }
                     return;
                 }
+                let compact = ui.available_width() < 810.;
+                if compact {
+                    ui.spacing_mut().button_padding.x = 5.;
+                    ui.spacing_mut().item_spacing.x = 4.;
+                }
+                let dpi = if self.tab == Tab::Packet && self.selected_connection.is_some() {
+                    let findings = self.current_findings();
+                    let updating = self
+                        .selected_connection
+                        .is_some_and(|id| self.dpi_updating(id));
+                    Some(if updating {
+                        self.t("DPI: проверка", "DPI: checking").to_owned()
+                    } else if findings.is_empty() {
+                        self.t("DPI: нет признаков", "DPI: no evidence").to_owned()
+                    } else {
+                        format!("DPI: {}", findings.len())
+                    })
+                } else {
+                    None
+                };
                 for (tab, ru, en) in [
                     (Tab::Packet, "Пакет", "Packet"),
                     (Tab::Dpi, "DPI", "DPI"),
@@ -71,10 +91,13 @@ impl DeepNet {
                     (Tab::Editor, "Редактор", "Editor"),
                     (Tab::Probes, "Проверки", "Probes"),
                 ] {
-                    if ui
-                        .selectable_label(self.tab == tab, self.t(ru, en))
-                        .clicked()
+                    let response = ui.selectable_label(self.tab == tab, self.t(ru, en));
+                    if tab == Tab::Dpi
+                        && let Some(status) = &dpi
                     {
+                        response.clone().on_hover_text(status);
+                    }
+                    if response.clicked() {
                         self.tab = tab;
                         self.text_request += 1;
                         self.text.clear();
@@ -87,6 +110,48 @@ impl DeepNet {
                     if maximize_button(ui, self.inspector.maximized, self.prefs.language).clicked()
                     {
                         self.inspector.maximized = !self.inspector.maximized;
+                    }
+                    if self.tab == Tab::Packet
+                        && let Some(packet) = self
+                            .selected_packet
+                            .and_then(|id| self.session.packets.shared(id))
+                    {
+                        ui.separator();
+                        if ui
+                            .add(button(self.t("В редактор", "Edit message")))
+                            .clicked()
+                        {
+                            self.load_packet_editor(&packet);
+                        }
+                        ui.menu_button(self.t("Экспорт", "Export"), |ui| {
+                            if ui
+                                .button(self.t("Сообщение .bin", "Message .bin"))
+                                .clicked()
+                            {
+                                match self.packet_document(&packet) {
+                                    Ok(doc) => self.save_document(doc, false),
+                                    Err(e) => self.error = e.to_string(),
+                                }
+                                ui.close();
+                            }
+                            if ui.button(self.t("Кадр .bin", "Frame .bin")).clicked() {
+                                self.save_payload(&packet.data);
+                                ui.close();
+                            }
+                        });
+
+                        if ui.available_width() >= 165.
+                            && let Some(status) = dpi
+                        {
+                            if ui.add(button(status)).clicked() {
+                                self.tab = Tab::Dpi;
+                            }
+                            if ui.available_width() >= 150.
+                                && let Some(id) = self.selected_connection
+                            {
+                                ui.label(format!("{} #{id}", self.t("Соединение", "Connection")));
+                            }
+                        }
                     }
                 });
             });
@@ -131,70 +196,6 @@ impl DeepNet {
             ui.label(self.t("Выберите пакет в таблице", "Select a packet in the table"));
             return;
         };
-        ui.horizontal(|ui| {
-            ui.strong(format!("#{}", packet.id));
-            ui.strong(&packet.protocol);
-            ui.label(format!("{} B", packet.data.len()));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(button(self.t("В редактор", "Edit message")))
-                    .clicked()
-                {
-                    self.load_packet_editor(&packet);
-                }
-                ui.menu_button(self.t("Экспорт", "Export"), |ui| {
-                    if ui
-                        .button(self.t("Сообщение .bin", "Message .bin"))
-                        .clicked()
-                    {
-                        match self.packet_document(&packet) {
-                            Ok(doc) => self.save_document(doc, false),
-                            Err(e) => self.error = e.to_string(),
-                        }
-                        ui.close();
-                    }
-                    if ui.button(self.t("Кадр .bin", "Frame .bin")).clicked() {
-                        self.save_payload(&packet.data);
-                        ui.close();
-                    }
-                });
-                if let Some(id) = self.selected_connection {
-                    let findings = self.current_findings();
-                    let updating = self.dpi_updating(id);
-                    if updating && !findings.is_empty() {
-                        ui.spinner();
-                    }
-                    let label = if updating && findings.is_empty() {
-                        self.t("DPI: проверка", "DPI: checking").to_owned()
-                    } else if findings.is_empty() {
-                        self.t("DPI: нет признаков", "DPI: no evidence").to_owned()
-                    } else {
-                        format!("DPI: {}", findings.len())
-                    };
-                    if ui.add(button(label)).clicked() {
-                        self.tab = Tab::Dpi;
-                    }
-                    ui.label(format!("{} #{id}", self.t("Соединение", "Connection")));
-                }
-            });
-        });
-        egui::ScrollArea::horizontal()
-            .id_salt("packet_identity")
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.monospace(format!(
-                        "{} -> {}",
-                        address(packet.src, packet.src_port),
-                        address(packet.dst, packet.dst_port)
-                    ));
-                    if let Some(process) = &packet.process {
-                        ui.separator();
-                        ui.label(format!("{} ({})", process.name, process.pid))
-                            .on_hover_text(&process.path);
-                    }
-                });
-            });
-        ui.separator();
         let available = ui.available_width();
         if theme::width_changed(ui, "inspector_split_width_v3") {
             ui.ctx().data_mut(|d| {
@@ -224,7 +225,6 @@ impl DeepNet {
 
     fn structure(&mut self, ui: &mut egui::Ui, packet: &Packet) {
         ui.horizontal(|ui| {
-            ui.strong(self.t("Структура", "Structure"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let selected = self
                     .inspector
@@ -243,6 +243,57 @@ impl DeepNet {
                 {
                     ui.ctx().copy_text(node_label(selected));
                 }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let packet_info = format!(
+                        "#{}  {}  {} B",
+                        packet.id,
+                        packet.protocol,
+                        packet.data.len()
+                    );
+                    let mut summary = packet_info.clone();
+                    let mut visible = packet_info;
+                    if let Some(process) = &packet.process {
+                        let named = format!("{visible}   {}", process.name);
+                        summary = format!("{named} ({})", process.pid);
+                        let font = egui::TextStyle::Body.resolve(ui.style());
+                        for text in [&summary, &named] {
+                            let width = ui
+                                .painter()
+                                .layout_no_wrap(
+                                    text.clone(),
+                                    font.clone(),
+                                    ui.visuals().text_color(),
+                                )
+                                .size()
+                                .x;
+                            if width <= ui.available_width() {
+                                visible.clone_from(text);
+                                break;
+                            }
+                        }
+                    }
+                    ui.add(
+                        egui::Label::new(visible)
+                            .truncate()
+                            .show_tooltip_when_elided(false),
+                    )
+                    .on_hover_ui(|ui| {
+                        ui.strong(summary);
+                        ui.monospace(format!(
+                            "{} -> {}",
+                            address(packet.src, packet.src_port),
+                            address(packet.dst, packet.dst_port)
+                        ));
+                        if let Some(id) = self.selected_connection {
+                            ui.label(format!("{} #{id}", self.t("Соединение", "Connection")));
+                        }
+                        if let Some(process) = &packet.process
+                            && !process.path.is_empty()
+                        {
+                            ui.label(&process.path);
+                        }
+                    });
+                });
             });
         });
         let mut scroll = egui::ScrollArea::both()
